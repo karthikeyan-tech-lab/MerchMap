@@ -1,12 +1,14 @@
 (() => {
   'use strict';
 
-  const LEVEL_META = {
-    1: { label: 'Sales Person', short: 'L1 Sales', color: '#059669' },
-    2: { label: 'Merchant Head', short: 'L2 Head', color: '#2563eb' },
-    3: { label: 'Merchant', short: 'L3 Merch', color: '#7c3aed' },
-    4: { label: 'Buyer', short: 'L4 Buyer', color: '#d97706' }
-  };
+  const MAX_LEVELS = 10;
+
+  const DEFAULT_HIERARCHY = [
+    { id: 'level_1', name: 'Sales Person', order: 1 },
+    { id: 'level_2', name: 'Merchant Head', order: 2 },
+    { id: 'level_3', name: 'Merchant', order: 3 },
+    { id: 'level_4', name: 'Buyer', order: 4 }
+  ];
 
   const DB_NAME = 'SalesHierarchyPWA_DB';
   const DB_VERSION = 1;
@@ -23,7 +25,7 @@
     useLocalStorage: false,
 
     async init() {
-      if (!('indexedDB' in window)) {
+      if (typeof window === 'undefined' || !('indexedDB' in window)) {
         this.useLocalStorage = true;
         return;
       }
@@ -70,9 +72,7 @@
           if (idx >= 0) list[idx] = ws;
           else list.push(ws);
           localStorage.setItem(LS_KEY, JSON.stringify(list));
-        } catch (_e) {
-          /* ignore quota errors in restricted mode */
-        }
+        } catch (_e) { /* ignore */ }
         return;
       }
       return new Promise((resolve, reject) => {
@@ -131,22 +131,64 @@
     panStart: { x: 0, y: 0 },
     pinchDist: null,
     deferredPrompt: null,
-    importSession: null, // { workbook, sheetName, headers, rows }
-    nodeModalContext: null, // { mode: 'add'|'edit', level, parentId, nodeId }
-    workspaceModalMode: 'create', // 'create' | 'rename'
-    confirmCallback: null
+    importSession: null,
+    nodeModalContext: null,
+    workspaceModalMode: 'create',
+    confirmCallback: null,
+    draftHierarchy: []
   };
 
   /* =========================================================
-     DOM Helpers & Utilities
+     DOM & Utility Helpers
      ========================================================= */
   const $ = (id) => document.getElementById(id);
 
-  function uid() {
+  function uid(prefix = 'n_') {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-      return crypto.randomUUID();
+      return prefix + crypto.randomUUID();
     }
-    return 'n_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    return prefix + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  }
+
+  function cloneHierarchy(h) {
+    return h.map((lvl, idx) => ({
+      id: lvl.id || `level_${idx + 1}`,
+      name: String(lvl.name || `Level ${idx + 1}`).trim(),
+      order: idx + 1
+    }));
+  }
+
+  function migrateWorkspace(ws) {
+    const migrated = {
+      id: ws.id || uid('ws_'),
+      name: ws.name || 'Untitled Board',
+      hierarchy: Array.isArray(ws.hierarchy) && ws.hierarchy.length > 0
+        ? cloneHierarchy([...ws.hierarchy].sort((a, b) => (a.order || 0) - (b.order || 0)))
+        : cloneHierarchy(DEFAULT_HIERARCHY),
+      tree: Array.isArray(ws.tree) ? ws.tree : [],
+      updatedAt: ws.updatedAt || new Date().toISOString()
+    };
+
+    const normalizeDepth = (nodes, depth) => {
+      for (const n of nodes) {
+        n.level = depth;
+        if (!Array.isArray(n.children)) n.children = [];
+        normalizeDepth(n.children, depth + 1);
+      }
+    };
+    normalizeDepth(migrated.tree, 1);
+    return migrated;
+  }
+
+  function getHierarchy(ws = activeWorkspace()) {
+    return ws && Array.isArray(ws.hierarchy) && ws.hierarchy.length
+      ? ws.hierarchy
+      : DEFAULT_HIERARCHY;
+  }
+
+  function getLevelLabel(levelNum, ws = activeWorkspace()) {
+    const h = getHierarchy(ws);
+    return h[levelNum - 1]?.name || `Level ${levelNum}`;
   }
 
   function escapeHtml(str) {
@@ -168,13 +210,12 @@
 
   function showToast(message) {
     const container = $('toastContainer');
+    if (!container) return;
     const toast = document.createElement('div');
     toast.className = 'toast';
     toast.textContent = message;
     container.appendChild(toast);
-    setTimeout(() => {
-      toast.remove();
-    }, 3200);
+    setTimeout(() => toast.remove(), 3200);
   }
 
   function activeWorkspace() {
@@ -182,10 +223,11 @@
   }
 
   /* =========================================================
-     Tree Normalization & Sample Data
+     N-Level Tree Normalization & Sample Data
      ========================================================= */
-  function createSampleTree() {
-    const rows = [
+  function createSampleTree(hierarchy) {
+    const depth = hierarchy.length;
+    const baseRows = [
       ['Aarav Mehta', 'Vikram Rao', 'Neha Sharma', 'Zara', 'Europe Knitwear'],
       ['Aarav Mehta', 'Vikram Rao', 'Neha Sharma', 'Massimo Dutti', 'Premium Woven'],
       ['Aarav Mehta', 'Vikram Rao', 'Karan Verma', 'H&M', 'Divided & Basics'],
@@ -201,12 +243,19 @@
       ['Rohan Kapoor', 'Arjun Malhotra', 'Tanvi Desai', 'Marks & Spencer', 'Menswear Polos'],
       ['Rohan Kapoor', 'Arjun Malhotra', 'Kabir Bedi', 'Decathlon', 'Performance Mesh']
     ];
-    return buildTreeFromRows(rows.map((r) => ({
-      l1: r[0], l2: r[1], l3: r[2], l4: r[3], notes: r[4]
-    })));
+
+    const paths = baseRows.map((r, idx) => {
+      const vals = [];
+      for (let i = 0; i < depth; i++) {
+        if (i < 4) vals.push({ name: r[i], notes: i === depth - 1 ? r[4] : '' });
+        else vals.push({ name: `${hierarchy[i].name} ${(idx % 3) + 1}`, notes: i === depth - 1 ? r[4] : '' });
+      }
+      return vals;
+    });
+    return buildTreeFromPaths(paths, []);
   }
 
-  function buildTreeFromRows(records, existingTree = []) {
+  function buildTreeFromPaths(paths, existingTree = []) {
     const rootList = JSON.parse(JSON.stringify(existingTree));
 
     const findOrCreate = (list, level, name, notes = '') => {
@@ -216,39 +265,38 @@
       let node = list.find((item) => item.name.trim().toLowerCase() === key);
       if (!node) {
         node = {
-          id: uid(),
+          id: uid('n_'),
           level,
           name: cleanName,
           notes: notes ? String(notes).trim() : '',
           children: []
         };
         list.push(node);
-      } else if (notes && !node.notes && level === 4) {
+      } else if (notes && !node.notes) {
         node.notes = String(notes).trim();
       }
       return node;
     };
 
-    for (const rec of records) {
-      const n1 = rec.l1 ? findOrCreate(rootList, 1, rec.l1) : null;
-      if (!n1) continue;
-
-      if (rec.l2) {
-        const n2 = findOrCreate(n1.children, 2, rec.l2);
-        if (n2 && rec.l3) {
-          const n3 = findOrCreate(n2.children, 3, rec.l3);
-          if (n3 && rec.l4) {
-            findOrCreate(n3.children, 4, rec.l4, rec.notes);
-          }
-        } else if (n2 && !rec.l3 && rec.l4) {
-          // If Merchant is blank but Buyer exists, attach under an "(Unassigned Merchant)" node
-          const n3 = findOrCreate(n2.children, 3, 'Unassigned Merchant');
-          findOrCreate(n3.children, 4, rec.l4, rec.notes);
+    for (const path of paths) {
+      // Find last non-empty index in path
+      let lastNonEmpty = -1;
+      for (let i = path.length - 1; i >= 0; i--) {
+        if (path[i] && String(path[i].name || '').trim()) {
+          lastNonEmpty = i;
+          break;
         }
-      } else if (rec.l3 || rec.l4) {
-        const n2 = findOrCreate(n1.children, 2, 'Unassigned Head');
-        const n3 = findOrCreate(n2.children, 3, rec.l3 || 'Unassigned Merchant');
-        if (rec.l4) findOrCreate(n3.children, 4, rec.l4, rec.notes);
+      }
+      if (lastNonEmpty < 0) continue;
+
+      let currentList = rootList;
+      for (let i = 0; i <= lastNonEmpty; i++) {
+        const entry = path[i];
+        const rawName = entry ? String(entry.name || '').trim() : '';
+        const name = rawName || `Unassigned (L${i + 1})`;
+        const notes = entry?.notes || '';
+        const node = findOrCreate(currentList, i + 1, name, notes);
+        currentList = node.children;
       }
     }
 
@@ -279,39 +327,101 @@
     return null;
   }
 
-  function countDescendants(node) {
-    let heads = 0;
-    let merchants = 0;
-    let buyers = 0;
+  function countDescendantsByLevel(node) {
+    const counts = {};
     const walk = (n) => {
       for (const c of n.children || []) {
-        if (c.level === 2) heads++;
-        else if (c.level === 3) merchants++;
-        else if (c.level === 4) buyers++;
+        counts[c.level] = (counts[c.level] || 0) + 1;
         walk(c);
       }
     };
     walk(node);
-    return { heads, merchants, buyers };
+    return counts;
   }
 
-  function computeGlobalStats(tree) {
-    let l1 = 0, l2 = 0, l3 = 0, l4 = 0;
-    const uniqueBuyers = new Set();
+  function computeGlobalStats(tree, hierarchy) {
+    const counts = new Array(hierarchy.length).fill(0);
+    const uniqueLeaves = new Set();
+    const leafLevel = hierarchy.length;
+
     const walk = (nodes) => {
       for (const n of nodes) {
-        if (n.level === 1) l1++;
-        else if (n.level === 2) l2++;
-        else if (n.level === 3) l3++;
-        else if (n.level === 4) {
-          l4++;
-          uniqueBuyers.add(n.name.trim().toLowerCase());
+        if (n.level >= 1 && n.level <= hierarchy.length) {
+          counts[n.level - 1]++;
+          if (n.level === leafLevel) {
+            uniqueLeaves.add(n.name.trim().toLowerCase());
+          }
         }
         if (n.children?.length) walk(n.children);
       }
     };
     walk(tree);
-    return { l1, l2, l3, l4, uniqueBuyers: uniqueBuyers.size };
+    return { counts, uniqueLeaves: uniqueLeaves.size };
+  }
+
+  /* =========================================================
+     Hierarchy Transformation (Rename, Add, Delete, Reorder)
+     ========================================================= */
+  function countNodesAtLevel(tree, targetLevel) {
+    let count = 0;
+    const walk = (nodes) => {
+      for (const n of nodes) {
+        if (n.level === targetLevel) count++;
+        if (n.children?.length) walk(n.children);
+      }
+    };
+    walk(tree);
+    return count;
+  }
+
+  function extractTypedPaths(tree, oldHierarchy) {
+    const paths = [];
+    const walk = (nodes, currentMap) => {
+      for (const n of nodes) {
+        const lvlObj = oldHierarchy[n.level - 1];
+        const nextMap = { ...currentMap };
+        if (lvlObj) {
+          nextMap[lvlObj.id] = { name: n.name, notes: n.notes || '' };
+        }
+        if (!n.children || n.children.length === 0) {
+          paths.push(nextMap);
+        } else {
+          walk(n.children, nextMap);
+        }
+      }
+    };
+    walk(tree, {});
+    return paths;
+  }
+
+  function applyHierarchyToWorkspace(ws, newHierarchy) {
+    const oldHierarchy = getHierarchy(ws);
+    const cleanNew = cloneHierarchy(newHierarchy);
+
+    const oldIds = oldHierarchy.map((h) => h.id);
+    const newIds = cleanNew.map((h) => h.id);
+    const sameOrderAndIds =
+      oldIds.length === newIds.length &&
+      oldIds.every((id, idx) => id === newIds[idx]);
+
+    const onlyAppended =
+      newIds.length > oldIds.length &&
+      oldIds.every((id, idx) => id === newIds[idx]);
+
+    if (sameOrderAndIds || onlyAppended || ws.tree.length === 0) {
+      // Rename or append at end: zero data mutation needed!
+      ws.hierarchy = cleanNew;
+      return;
+    }
+
+    // Reorder or deletion of populated levels: rebuild tree preserving parent-child relationships
+    const typedPaths = extractTypedPaths(ws.tree, oldHierarchy);
+    const remappedPaths = typedPaths.map((map) =>
+      cleanNew.map((lvl) => map[lvl.id] || { name: '', notes: '' })
+    );
+
+    ws.hierarchy = cleanNew;
+    ws.tree = buildTreeFromPaths(remappedPaths, []);
   }
 
   /* =========================================================
@@ -325,10 +435,10 @@
 
     const badge = $('searchMatchBadge');
     const clearBtn = $('btnClearSearch');
-    clearBtn.classList.toggle('hidden', !q);
+    if (clearBtn) clearBtn.classList.toggle('hidden', !q);
 
     if (!q || !ws) {
-      badge.classList.add('hidden');
+      if (badge) badge.classList.add('hidden');
       return;
     }
 
@@ -338,9 +448,8 @@
         const selfMatch =
           node.name.toLowerCase().includes(q) ||
           (node.notes && node.notes.toLowerCase().includes(q));
-        if (selfMatch) {
-          state.matchedIds.add(node.id);
-        }
+        if (selfMatch) state.matchedIds.add(node.id);
+
         const childMatch = node.children?.length
           ? traverse(node.children, [...ancestors, node.id])
           : false;
@@ -355,8 +464,10 @@
     };
 
     traverse(ws.tree, []);
-    badge.textContent = `${state.matchedIds.size} match${state.matchedIds.size === 1 ? '' : 'es'}`;
-    badge.classList.remove('hidden');
+    if (badge) {
+      badge.textContent = `${state.matchedIds.size} match${state.matchedIds.size === 1 ? '' : 'es'}`;
+      badge.classList.remove('hidden');
+    }
   }
 
   function isNodeExpanded(node) {
@@ -380,15 +491,28 @@
     evaluateSearch();
 
     const ws = activeWorkspace();
+    const hierarchy = getHierarchy(ws);
     const tree = ws ? ws.tree : [];
-    const stats = computeGlobalStats(tree);
 
-    $('statL1').textContent = stats.l1;
-    $('statL2').textContent = stats.l2;
-    $('statL3').textContent = stats.l3;
-    $('statL4').textContent = stats.l4 === stats.uniqueBuyers
-      ? stats.l4
-      : `${stats.uniqueBuyers} (${stats.l4} links)`;
+    // Update dynamic UI labels
+    const rootLabel = hierarchy[0]?.name || 'Root';
+    const leafLabel = hierarchy[hierarchy.length - 1]?.name || 'Leaf';
+    $('btnAddRoot').querySelector('span').textContent = `Add ${rootLabel}`;
+    $('btnEmptyAdd').textContent = `+ Add ${rootLabel}`;
+    $('globalSearchInput').placeholder = `Search ${hierarchy.map((h) => h.name).join(', ')}… ( / )`;
+    $('statsHint').innerHTML = `Click any <strong>${escapeHtml(leafLabel)}</strong> for reverse lookup`;
+
+    // Render dynamic stats pills
+    const stats = computeGlobalStats(tree, hierarchy);
+    const pillsEl = $('legendPills');
+    pillsEl.innerHTML = hierarchy.map((lvl, idx) => {
+      const count = stats.counts[idx] || 0;
+      const isLeaf = idx === hierarchy.length - 1;
+      const display = isLeaf && count !== stats.uniqueLeaves
+        ? `${stats.uniqueLeaves} (${count} links)`
+        : count;
+      return `<span class="level-pill lvl-${idx + 1}"><span class="dot"></span>L${idx + 1} ${escapeHtml(lvl.name)}: <strong>${display}</strong></span>`;
+    }).join('');
 
     const isEmpty = tree.length === 0;
     $('emptyState').classList.toggle('hidden', !isEmpty);
@@ -396,8 +520,8 @@
     $('accordionView').classList.toggle('active', !isEmpty && state.view === 'accordion');
 
     if (!isEmpty) {
-      if (state.view === 'mindmap') renderMindMap(tree);
-      else renderAccordion(tree);
+      if (state.view === 'mindmap') renderMindMap(tree, hierarchy);
+      else renderAccordion(tree, hierarchy);
     }
   }
 
@@ -407,7 +531,7 @@
     for (const ws of state.workspaces) {
       const opt = document.createElement('option');
       opt.value = ws.id;
-      opt.textContent = ws.name;
+      opt.textContent = `${ws.name} (${getHierarchy(ws).length}L)`;
       if (ws.id === state.activeWorkspaceId) opt.selected = true;
       sel.appendChild(opt);
     }
@@ -415,13 +539,14 @@
   }
 
   /* =========================================================
-     View 1: Interactive SVG + HTML Mind Map
+     View 1: Dynamic Vertical Mind Map (1..10 Levels)
      ========================================================= */
   function layoutTree(roots) {
-    const ROW_Y = { 1: 40, 2: 175, 3: 310, 4: 445 };
     const NODE_W = 220;
     const NODE_H = 68;
     const H_GAP = 22;
+    const ROW_STEP = 135;
+    const rowY = (level) => 40 + (level - 1) * ROW_STEP;
 
     const positioned = [];
     const edges = [];
@@ -430,6 +555,7 @@
     function place(node) {
       const expanded = isNodeExpanded(node);
       const visibleChildren = expanded ? (node.children || []) : [];
+      const myY = rowY(node.level);
 
       let myX;
       if (visibleChildren.length === 0) {
@@ -445,21 +571,21 @@
             fromId: node.id,
             toId: cp.node.id,
             x1: myX + NODE_W / 2,
-            y1: ROW_Y[node.level] + NODE_H,
+            y1: myY + NODE_H,
             x2: cp.x + NODE_W / 2,
-            y2: ROW_Y[cp.node.level]
+            y2: cp.y
           });
         }
       }
 
-      const item = { node, x: myX, y: ROW_Y[node.level], w: NODE_W, h: NODE_H, expanded };
+      const item = { node, x: myX, y: myY, w: NODE_W, h: NODE_H, expanded };
       positioned.push(item);
       return item;
     }
 
     for (const root of roots) {
       place(root);
-      cursorX += 28; // extra breathing room between Sales Person branches
+      cursorX += 28;
     }
 
     const maxX = Math.max(cursorX + 40, 600);
@@ -468,11 +594,12 @@
     return { positioned, edges, width: maxX, height: maxY };
   }
 
-  function renderMindMap(tree) {
+  function renderMindMap(tree, hierarchy) {
     const { positioned, edges, width, height } = layoutTree(tree);
     const stage = $('mindmapStage');
     const svg = $('mindmapEdges');
     const nodesLayer = $('mindmapNodes');
+    const maxDepth = hierarchy.length;
 
     stage.style.width = `${width}px`;
     stage.style.height = `${height}px`;
@@ -482,7 +609,6 @@
 
     const hasQuery = Boolean(state.searchQuery.trim());
 
-    // Render Vertical SVG Bezier Edges
     svg.innerHTML = edges.map((e) => {
       const dy = (e.y2 - e.y1) * 0.5;
       const d = `M ${e.x1} ${e.y1} C ${e.x1} ${e.y1 + dy}, ${e.x2} ${e.y2 - dy}, ${e.x2} ${e.y2}`;
@@ -490,7 +616,6 @@
       return `<path class="edge-path ${isHighlight ? 'highlight' : ''}" d="${d}" />`;
     }).join('');
 
-    // Render Nodes
     nodesLayer.innerHTML = '';
     const frag = document.createDocumentFragment();
 
@@ -499,6 +624,8 @@
       const div = document.createElement('div');
       const isMatch = hasQuery && state.matchedIds.has(node.id);
       const isDim = hasQuery && !isMatch && !state.autoExpandedIds.has(node.id);
+      const isLeafLevel = node.level === maxDepth;
+      const levelName = getLevelLabel(node.level);
 
       div.className = `mm-node lvl-${node.level}${isMatch ? ' search-match' : ''}${isDim ? ' search-dim' : ''}`;
       div.style.left = `${x}px`;
@@ -507,12 +634,12 @@
 
       const meta = node.notes
         ? escapeHtml(node.notes)
-        : (node.level < 4
+        : (!isLeafLevel
           ? `${(node.children || []).length} direct child${(node.children || []).length === 1 ? '' : 'ren'}`
           : 'Click for reverse lookup');
 
-      const addBtnHtml = node.level < 4
-        ? `<button class="mm-act-btn add" data-action="add-child" data-id="${node.id}" title="Add ${LEVEL_META[node.level + 1].label}">+</button>`
+      const addBtnHtml = !isLeafLevel
+        ? `<button class="mm-act-btn add" data-action="add-child" data-id="${node.id}" title="Add ${escapeHtml(getLevelLabel(node.level + 1))}">+</button>`
         : '';
 
       const collapseBtnHtml = (node.children && node.children.length > 0)
@@ -521,7 +648,7 @@
 
       div.innerHTML = `
         <div class="mm-node-top">
-          <span class="mm-level-tag">${LEVEL_META[node.level].short}</span>
+          <span class="mm-level-tag">L${node.level} ${escapeHtml(levelName)}</span>
           <div class="mm-node-actions">
             ${addBtnHtml}
             <button class="mm-act-btn edit" data-action="edit" data-id="${node.id}" title="Edit">✎</button>
@@ -561,12 +688,13 @@
   }
 
   /* =========================================================
-     View 2: Mobile-First Collapsible Accordion Tree
+     View 2: Dynamic Collapsible Accordion Tree (1..10 Levels)
      ========================================================= */
-  function renderAccordion(tree) {
+  function renderAccordion(tree, hierarchy) {
     const container = $('accordionContainer');
     container.innerHTML = '';
     const q = state.searchQuery.trim();
+    const maxDepth = hierarchy.length;
 
     const buildBranch = (node) => {
       const branch = document.createElement('div');
@@ -575,12 +703,15 @@
       const hasChildren = (node.children || []).length > 0;
       const expanded = isNodeExpanded(node);
       const isMatch = q && state.matchedIds.has(node.id);
-      const counts = countDescendants(node);
+      const isLeafLevel = node.level === maxDepth;
+      const counts = countDescendantsByLevel(node);
 
       const countParts = [];
-      if (node.level === 1 && counts.heads) countParts.push(`${counts.heads} Head${counts.heads === 1 ? '' : 's'}`);
-      if (node.level <= 2 && counts.merchants) countParts.push(`${counts.merchants} Merch`);
-      if (node.level <= 3 && counts.buyers) countParts.push(`${counts.buyers} Buyer${counts.buyers === 1 ? '' : 's'}`);
+      for (let lvl = node.level + 1; lvl <= maxDepth; lvl++) {
+        if (counts[lvl]) {
+          countParts.push(`${counts[lvl]} ${getLevelLabel(lvl)}`);
+        }
+      }
 
       const row = document.createElement('div');
       row.className = `acc-row lvl-${node.level}${isMatch ? ' search-match' : ''}`;
@@ -592,16 +723,16 @@
           <span class="acc-chevron ${hasChildren ? (expanded ? 'expanded' : '') : 'leaf'}">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
-          <span class="level-badge lvl-${node.level}">${LEVEL_META[node.level].short}</span>
+          <span class="level-badge lvl-${node.level}">L${node.level} ${escapeHtml(getLevelLabel(node.level))}</span>
           <div class="acc-title-wrap">
             <div class="acc-title">${highlightMatch(node.name, q)}</div>
             ${node.notes ? `<div class="acc-meta">${escapeHtml(node.notes)}</div>` : ''}
           </div>
         </div>
         <div class="acc-right">
-          ${countParts.length ? `<span class="acc-counts">${countParts.join(' • ')}</span>` : ''}
+          ${countParts.length ? `<span class="acc-counts">${escapeHtml(countParts.join(' • '))}</span>` : ''}
           <div class="acc-actions">
-            ${node.level < 4 ? `<button class="mm-act-btn add" data-action="add-child" data-id="${node.id}" title="Add ${LEVEL_META[node.level + 1].label}">+</button>` : ''}
+            ${!isLeafLevel ? `<button class="mm-act-btn add" data-action="add-child" data-id="${node.id}" title="Add ${escapeHtml(getLevelLabel(node.level + 1))}">+</button>` : ''}
             <button class="mm-act-btn edit" data-action="edit" data-id="${node.id}" title="Edit">✎</button>
             <button class="mm-act-btn del" data-action="delete" data-id="${node.id}" title="Delete">🗑</button>
           </div>
@@ -630,51 +761,60 @@
   }
 
   /* =========================================================
-     Buyer Reverse Lookup Drawer
+     Dynamic Leaf Reverse Lookup Drawer
      ========================================================= */
-  function openBuyerReverseLookup(buyerName) {
+  function openLeafReverseLookup(leafName) {
     const ws = activeWorkspace();
     if (!ws) return;
-    const targetKey = buyerName.trim().toLowerCase();
+    const hierarchy = getHierarchy(ws);
+    const leafLevel = hierarchy.length;
+    const targetKey = leafName.trim().toLowerCase();
     const chains = [];
 
-    for (const l1 of ws.tree) {
-      for (const l2 of l1.children || []) {
-        for (const l3 of l2.children || []) {
-          for (const l4 of l3.children || []) {
-            if (l4.name.trim().toLowerCase() === targetKey) {
-              chains.push({ l1, l2, l3, l4 });
-            }
-          }
+    const walk = (nodes, path) => {
+      for (const n of nodes) {
+        const next = [...path, n];
+        if (n.level === leafLevel && n.name.trim().toLowerCase() === targetKey) {
+          chains.push(next);
         }
+        if (n.children?.length) walk(n.children, next);
       }
-    }
+    };
+    walk(ws.tree, []);
 
-    $('drawerBuyerTitle').textContent = buyerName;
+    const badge = $('drawerLevelBadge');
+    badge.className = `level-badge lvl-${leafLevel}`;
+    badge.textContent = `L${leafLevel} ${getLevelLabel(leafLevel)} Reverse Lookup`;
+    $('drawerBuyerTitle').textContent = leafName;
+
     const body = $('drawerBody');
-
-    const uniqueSales = new Set(chains.map((c) => c.l1.name)).size;
-    const uniqueHeads = new Set(chains.map((c) => c.l2.name)).size;
-    const uniqueMerchants = new Set(chains.map((c) => c.l3.name)).size;
+    const summaryParts = [];
+    for (let i = 0; i < leafLevel - 1; i++) {
+      const uniq = new Set(chains.map((c) => c[i]?.name).filter(Boolean)).size;
+      summaryParts.push(`<strong>${uniq}</strong> ${escapeHtml(hierarchy[i].name)}`);
+    }
 
     let html = `
       <div class="lookup-summary">
-        Linked to <strong>${uniqueMerchants}</strong> Merchant${uniqueMerchants === 1 ? '' : 's'},
-        <strong>${uniqueHeads}</strong> Merchant Head${uniqueHeads === 1 ? '' : 's'}, and
-        <strong>${uniqueSales}</strong> Sales Person${uniqueSales === 1 ? '' : 's'}
+        Linked to ${summaryParts.join(', ') || 'no parent levels'}
         (${chains.length} total path${chains.length === 1 ? '' : 's'}).
       </div>
     `;
 
-    for (const ch of chains) {
-      html += `
-        <div class="lookup-chain-card">
-          <div class="chain-step"><span class="level-badge lvl-1">L1 Sales</span> <strong>${escapeHtml(ch.l1.name)}</strong></div>
-          <div class="chain-step"><span class="level-badge lvl-2">L2 Head</span> <strong>${escapeHtml(ch.l2.name)}</strong></div>
-          <div class="chain-step"><span class="level-badge lvl-3">L3 Merch</span> <strong>${escapeHtml(ch.l3.name)}</strong></div>
-          ${ch.l4.notes ? `<div class="chain-step"><span class="level-badge lvl-4">Notes</span> <span>${escapeHtml(ch.l4.notes)}</span></div>` : ''}
+    for (const chain of chains) {
+      const leafNode = chain[chain.length - 1];
+      const stepsHtml = chain.slice(0, -1).map((n) => `
+        <div class="chain-step">
+          <span class="level-badge lvl-${n.level}">L${n.level} ${escapeHtml(getLevelLabel(n.level))}</span>
+          <strong>${escapeHtml(n.name)}</strong>
         </div>
-      `;
+      `).join('');
+
+      const notesHtml = leafNode?.notes
+        ? `<div class="chain-step"><span class="level-badge lvl-${leafLevel}">Notes</span> <span>${escapeHtml(leafNode.notes)}</span></div>`
+        : '';
+
+      html += `<div class="lookup-chain-card">${stepsHtml}${notesHtml}</div>`;
     }
 
     body.innerHTML = html;
@@ -688,17 +828,156 @@
   }
 
   /* =========================================================
-     CRUD Modals (Add / Edit / Delete Nodes & Workspaces)
+     Custom Hierarchy Builder Modal
+     ========================================================= */
+  function openHierarchyModal() {
+    const ws = activeWorkspace();
+    if (!ws) return;
+    state.draftHierarchy = cloneHierarchy(getHierarchy(ws));
+    $('hierarchyWorkspaceLabel').textContent = `Workspace: ${ws.name}`;
+    renderHierarchyBuilderList();
+    $('hierarchyModal').classList.remove('hidden');
+  }
+
+  function renderHierarchyBuilderList() {
+    const listEl = $('hierarchyLevelList');
+    const levels = state.draftHierarchy;
+    $('btnAddLevel').disabled = levels.length >= MAX_LEVELS;
+
+    listEl.innerHTML = '';
+    levels.forEach((lvl, idx) => {
+      const row = document.createElement('div');
+      row.className = 'hierarchy-row';
+      row.draggable = true;
+      row.dataset.index = idx;
+
+      row.innerHTML = `
+        <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+        <span class="level-badge lvl-${idx + 1}">L${idx + 1}</span>
+        <input type="text" class="text-input hierarchy-name-input" value="${escapeHtml(lvl.name)}" maxlength="50" data-index="${idx}" aria-label="Level ${idx + 1} name" />
+        <div class="hierarchy-row-actions">
+          <button type="button" class="mm-act-btn" data-haction="up" data-index="${idx}" ${idx === 0 ? 'disabled' : ''} title="Move up">↑</button>
+          <button type="button" class="mm-act-btn" data-haction="down" data-index="${idx}" ${idx === levels.length - 1 ? 'disabled' : ''} title="Move down">↓</button>
+          <button type="button" class="mm-act-btn del" data-haction="delete" data-index="${idx}" ${levels.length <= 1 ? 'disabled' : ''} title="Delete level">🗑</button>
+        </div>
+      `;
+
+      // Drag and drop reordering
+      row.addEventListener('dragstart', (e) => {
+        row.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(idx));
+      });
+      row.addEventListener('dragend', () => {
+        row.classList.remove('dragging');
+        listEl.querySelectorAll('.hierarchy-row').forEach((r) => r.classList.remove('drag-over'));
+      });
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        row.classList.add('drag-over');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        row.classList.remove('drag-over');
+        const fromIdx = parseInt(e.dataTransfer.getData('text/plain'), 10);
+        const toIdx = idx;
+        if (!Number.isNaN(fromIdx) && fromIdx !== toIdx) {
+          const [moved] = state.draftHierarchy.splice(fromIdx, 1);
+          state.draftHierarchy.splice(toIdx, 0, moved);
+          renderHierarchyBuilderList();
+        }
+      });
+
+      listEl.appendChild(row);
+    });
+  }
+
+  function handleHierarchyListClick(e) {
+    const btn = e.target.closest('[data-haction]');
+    if (!btn) return;
+    const action = btn.dataset.haction;
+    const idx = parseInt(btn.dataset.index, 10);
+    const levels = state.draftHierarchy;
+
+    if (action === 'up' && idx > 0) {
+      [levels[idx - 1], levels[idx]] = [levels[idx], levels[idx - 1]];
+      renderHierarchyBuilderList();
+    } else if (action === 'down' && idx < levels.length - 1) {
+      [levels[idx + 1], levels[idx]] = [levels[idx], levels[idx + 1]];
+      renderHierarchyBuilderList();
+    } else if (action === 'delete' && levels.length > 1) {
+      const ws = activeWorkspace();
+      const targetLvl = levels[idx];
+      const oldIdx = ws ? getHierarchy(ws).findIndex((h) => h.id === targetLvl.id) : -1;
+      const existingCount = oldIdx >= 0 ? countNodesAtLevel(ws.tree, oldIdx + 1) : 0;
+
+      if (existingCount > 0) {
+        openConfirmModal(
+          'Delete Populated Level',
+          `Level "${targetLvl.name}" has ${existingCount} existing record${existingCount === 1 ? '' : 's'}. Removing it will unlink this level and re-connect child branches on save. Continue?`,
+          () => {
+            levels.splice(idx, 1);
+            renderHierarchyBuilderList();
+          }
+        );
+      } else {
+        levels.splice(idx, 1);
+        renderHierarchyBuilderList();
+      }
+    }
+  }
+
+  async function saveHierarchyBuilder() {
+    const ws = activeWorkspace();
+    if (!ws) return;
+
+    // Sync latest input values
+    document.querySelectorAll('.hierarchy-name-input').forEach((inp) => {
+      const i = parseInt(inp.dataset.index, 10);
+      if (state.draftHierarchy[i]) {
+        state.draftHierarchy[i].name = inp.value.trim() || `Level ${i + 1}`;
+      }
+    });
+
+    const oldHierarchy = getHierarchy(ws);
+    const newIds = new Set(state.draftHierarchy.map((h) => h.id));
+    const removedPopulated = oldHierarchy.filter((h, idx) =>
+      !newIds.has(h.id) && countNodesAtLevel(ws.tree, idx + 1) > 0
+    );
+
+    const commitSave = async () => {
+      applyHierarchyToWorkspace(ws, state.draftHierarchy);
+      state.collapsedIds.clear();
+      $('hierarchyModal').classList.add('hidden');
+      await persistActiveWorkspace();
+      renderAll();
+      if (state.view === 'mindmap') setTimeout(fitMindMapToScreen, 40);
+      showToast(`Saved ${ws.hierarchy.length}-level hierarchy for "${ws.name}"`);
+    };
+
+    if (removedPopulated.length > 0) {
+      const names = removedPopulated.map((h) => `"${h.name}"`).join(', ');
+      openConfirmModal(
+        'Confirm Hierarchy Update',
+        `Saving will remove populated level(s) ${names}. Child branches will be safely re-linked. Proceed?`,
+        commitSave
+      );
+    } else {
+      await commitSave();
+    }
+  }
+
+  /* =========================================================
+     Node & Workspace CRUD Modals
      ========================================================= */
   function openNodeModal(mode, level, parentId = null, nodeId = null) {
     const ws = activeWorkspace();
     if (!ws) return;
     state.nodeModalContext = { mode, level, parentId, nodeId };
 
-    const title = mode === 'add'
-      ? `Add ${LEVEL_META[level].label}`
-      : `Edit ${LEVEL_META[level].label}`;
-    $('nodeModalTitle').textContent = title;
+    const label = getLevelLabel(level, ws);
+    $('nodeModalTitle').textContent = mode === 'add' ? `Add ${label}` : `Edit ${label}`;
 
     const bcEl = $('nodeParentBreadcrumb');
     if (parentId) {
@@ -737,7 +1016,7 @@
     if (!name) return;
 
     if (ctx.mode === 'add') {
-      const newNode = { id: uid(), level: ctx.level, name, notes, children: [] };
+      const newNode = { id: uid('n_'), level: ctx.level, name, notes, children: [] };
       if (!ctx.parentId) {
         ws.tree.push(newNode);
       } else {
@@ -748,7 +1027,7 @@
           state.collapsedIds.delete(found.node.id);
         }
       }
-      showToast(`Added ${LEVEL_META[ctx.level].label}: ${name}`);
+      showToast(`Added ${getLevelLabel(ctx.level, ws)}: ${name}`);
     } else if (ctx.mode === 'edit') {
       const found = findNodeAndParent(ws.tree, ctx.nodeId);
       if (found) {
@@ -790,7 +1069,7 @@
   }
 
   /* =========================================================
-     Excel / CSV Importer & Smart Column Mapper
+     Dynamic N-Level Excel / CSV Importer & Column Mapper
      ========================================================= */
   function handleFileImport(file) {
     if (!file) return;
@@ -818,10 +1097,31 @@
     reader.readAsArrayBuffer(file);
   }
 
+  function matchHeaderForLevel(levelName, headers, fallbackIdx) {
+    const clean = levelName.toLowerCase().trim();
+    const tokens = clean.split(/\s+/).filter((t) => t.length > 1);
+    // 1. Exact match
+    let idx = headers.findIndex((h) => h.toLowerCase().trim() === clean);
+    if (idx >= 0) return idx;
+    // 2. Contains full level name
+    idx = headers.findIndex((h) => h.toLowerCase().includes(clean));
+    if (idx >= 0) return idx;
+    // 3. Token match
+    if (tokens.length) {
+      idx = headers.findIndex((h) => tokens.every((t) => h.toLowerCase().includes(t)));
+      if (idx >= 0) return idx;
+      idx = headers.findIndex((h) => tokens.some((t) => h.toLowerCase().includes(t)));
+      if (idx >= 0) return idx;
+    }
+    return fallbackIdx < headers.length ? fallbackIdx : -1;
+  }
+
   function populateImportModal() {
     const sess = state.importSession;
-    if (!sess) return;
+    const ws = activeWorkspace();
+    if (!sess || !ws) return;
 
+    const hierarchy = getHierarchy(ws);
     const sheetSel = $('importSheetSelect');
     sheetSel.innerHTML = sess.workbook.SheetNames
       .map((name) => `<option value="${escapeHtml(name)}" ${name === sess.sheetName ? 'selected' : ''}>${escapeHtml(name)}</option>`)
@@ -841,27 +1141,23 @@
     sess.headers = headers;
     sess.rows = rows;
 
-    const autoMatch = (patterns, fallbackIdx) => {
-      const idx = headers.findIndex((h) => patterns.some((p) => p.test(h)));
-      return idx >= 0 ? idx : Math.min(fallbackIdx, headers.length - 1);
-    };
-
-    const m1 = autoMatch([/sales\s*person/i, /sales\s*rep/i, /\bsales\b/i, /\bsp\b/i], 0);
-    const m2 = autoMatch([/merchant\s*head/i, /\bhead\b/i, /\blead\b/i, /\bmh\b/i], 1);
-    const m3 = autoMatch([/^merchant$/i, /merch(?!.*head)/i], 2);
-    const m4 = autoMatch([/buyer/i, /customer/i, /client/i, /account/i, /brand/i], 3);
-
-    const buildOpts = (selectedIdx) =>
-      headers.map((h, i) => `<option value="${i}" ${i === selectedIdx ? 'selected' : ''}>${escapeHtml(h)}</option>`).join('');
-
-    $('mapCol1').innerHTML = buildOpts(m1);
-    $('mapCol2').innerHTML = `<option value="-1">(None)</option>` + buildOpts(m2);
-    $('mapCol3').innerHTML = `<option value="-1">(None)</option>` + buildOpts(m3);
-    $('mapCol4').innerHTML = `<option value="-1">(None)</option>` + buildOpts(m4);
+    const mapperGrid = $('mapperGrid');
+    mapperGrid.innerHTML = hierarchy.map((lvl, idx) => {
+      const matched = matchHeaderForLevel(lvl.name, headers, idx);
+      const opts = headers.map((h, i) =>
+        `<option value="${i}" ${i === matched ? 'selected' : ''}>${escapeHtml(h)}</option>`
+      ).join('');
+      const noneOpt = idx === 0 ? '' : `<option value="-1" ${matched === -1 ? 'selected' : ''}>(None)</option>`;
+      return `
+        <div class="form-group">
+          <label for="mapCol_${idx}"><span class="dot lvl-${idx + 1}-dot"></span> Level ${idx + 1}: ${escapeHtml(lvl.name)}</label>
+          <select id="mapCol_${idx}" class="select-input map-col-select" data-level-idx="${idx}">${noneOpt}${opts}</select>
+        </div>
+      `;
+    }).join('');
 
     const previewRows = rows.slice(0, 5);
-    const table = $('importPreviewTable');
-    table.innerHTML = `
+    $('importPreviewTable').innerHTML = `
       <thead><tr>${headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
       <tbody>
         ${previewRows.map((r) => `<tr>${headers.map((_, i) => `<td>${escapeHtml(r[i] ?? '')}</td>`).join('')}</tr>`).join('')}
@@ -874,56 +1170,50 @@
     const ws = activeWorkspace();
     if (!sess || !ws) return;
 
-    const c1 = parseInt($('mapCol1').value, 10);
-    const c2 = parseInt($('mapCol2').value, 10);
-    const c3 = parseInt($('mapCol3').value, 10);
-    const c4 = parseInt($('mapCol4').value, 10);
+    const hierarchy = getHierarchy(ws);
+    const colIndices = hierarchy.map((_, idx) => {
+      const el = $(`mapCol_${idx}`);
+      return el ? parseInt(el.value, 10) : -1;
+    });
     const mode = $('importModeSelect').value;
 
-    const records = sess.rows.map((r) => ({
-      l1: r[c1] !== undefined ? String(r[c1]).trim() : '',
-      l2: c2 >= 0 && r[c2] !== undefined ? String(r[c2]).trim() : '',
-      l3: c3 >= 0 && r[c3] !== undefined ? String(r[c3]).trim() : '',
-      l4: c4 >= 0 && r[c4] !== undefined ? String(r[c4]).trim() : ''
-    })).filter((rec) => rec.l1);
+    const paths = sess.rows
+      .map((r) => colIndices.map((colIdx) => ({
+        name: colIdx >= 0 && r[colIdx] !== undefined ? String(r[colIdx]).trim() : '',
+        notes: ''
+      })))
+      .filter((path) => path[0] && path[0].name);
 
     const existing = mode === 'merge' ? ws.tree : [];
-    ws.tree = buildTreeFromRows(records, existing);
+    ws.tree = buildTreeFromPaths(paths, existing);
     state.collapsedIds.clear();
 
     $('importModal').classList.add('hidden');
     await persistActiveWorkspace();
     renderAll();
     if (state.view === 'mindmap') setTimeout(fitMindMapToScreen, 40);
-    showToast(`Imported ${records.length} rows into "${ws.name}"`);
+    showToast(`Imported ${paths.length} rows into "${ws.name}"`);
   }
 
   /* =========================================================
-     Exports: PNG, PDF, XLSX, Indented CSV, JSON Backup/Restore
+     Dynamic Exports: PNG, PDF, XLSX, Indented CSV, JSON Backup
      ========================================================= */
-  function flattenTreeRows(tree) {
+  function flattenTreeRows(tree, depth) {
     const rows = [];
-    for (const l1 of tree) {
-      if (!l1.children?.length) {
-        rows.push([l1.name, '', '', '', l1.notes || '']);
-        continue;
-      }
-      for (const l2 of l1.children) {
-        if (!l2.children?.length) {
-          rows.push([l1.name, l2.name, '', '', l2.notes || '']);
-          continue;
-        }
-        for (const l3 of l2.children) {
-          if (!l3.children?.length) {
-            rows.push([l1.name, l2.name, l3.name, '', l3.notes || '']);
-            continue;
-          }
-          for (const l4 of l3.children) {
-            rows.push([l1.name, l2.name, l3.name, l4.name, l4.notes || '']);
-          }
+    const walk = (nodes, currentNames) => {
+      for (const n of nodes) {
+        const nextNames = [...currentNames, n.name];
+        if (!n.children?.length) {
+          const padded = [...nextNames];
+          while (padded.length < depth) padded.push('');
+          padded.push(n.notes || '');
+          rows.push(padded);
+        } else {
+          walk(n.children, nextNames);
         }
       }
-    }
+    };
+    walk(tree, []);
     return rows;
   }
 
@@ -932,14 +1222,14 @@
     if (!ws || !ws.tree.length) return showToast('Nothing to export yet.');
     if (typeof XLSX === 'undefined') return showToast('SheetJS unavailable.');
 
-    const rows = flattenTreeRows(ws.tree);
-    const sheetData = [
-      ['Sales Person', 'Merchant Head', 'Merchant', 'Buyer', 'Notes'],
-      ...rows
-    ];
+    const hierarchy = getHierarchy(ws);
+    const headers = [...hierarchy.map((h) => h.name), 'Notes'];
+    const rows = flattenTreeRows(ws.tree, hierarchy.length);
+    const sheetData = [headers, ...rows];
+
     const wb = XLSX.utils.book_new();
     const sheet = XLSX.utils.aoa_to_sheet(sheetData);
-    sheet['!cols'] = [{ wch: 22 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 28 }];
+    sheet['!cols'] = headers.map(() => ({ wch: 22 }));
     XLSX.utils.book_append_sheet(wb, sheet, 'Hierarchy');
     XLSX.writeFile(wb, `${ws.name.replace(/[^a-z0-9_-]+/gi, '_')}_hierarchy.xlsx`);
     showToast('Exported .xlsx workbook');
@@ -949,21 +1239,23 @@
     const ws = activeWorkspace();
     if (!ws || !ws.tree.length) return showToast('Nothing to export yet.');
 
+    const hierarchy = getHierarchy(ws);
     const csvCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const lines = [['Level', 'Hierarchy Tree', 'Sales Person', 'Merchant Head', 'Merchant', 'Buyer', 'Notes'].map(csvCell).join(',')];
+    const headers = ['Level', 'Hierarchy Tree', ...hierarchy.map((h) => h.name), 'Notes'];
+    const lines = [headers.map(csvCell).join(',')];
 
-    for (const l1 of ws.tree) {
-      lines.push(['L1 Sales Person', l1.name, l1.name, '', '', '', l1.notes || ''].map(csvCell).join(','));
-      for (const l2 of l1.children || []) {
-        lines.push(['L2 Merchant Head', `  ${l2.name}`, l1.name, l2.name, '', '', l2.notes || ''].map(csvCell).join(','));
-        for (const l3 of l2.children || []) {
-          lines.push(['L3 Merchant', `    ${l3.name}`, l1.name, l2.name, l3.name, '', l3.notes || ''].map(csvCell).join(','));
-          for (const l4 of l3.children || []) {
-            lines.push(['L4 Buyer', `      ${l4.name}`, l1.name, l2.name, l3.name, l4.name, l4.notes || ''].map(csvCell).join(','));
-          }
-        }
+    const walk = (nodes, ancestorNames) => {
+      for (const n of nodes) {
+        const lvlLabel = `L${n.level} ${getLevelLabel(n.level, ws)}`;
+        const indented = `${'  '.repeat(n.level - 1)}${n.name}`;
+        const cols = new Array(hierarchy.length).fill('');
+        ancestorNames.forEach((name, i) => { cols[i] = name; });
+        cols[n.level - 1] = n.name;
+        lines.push([lvlLabel, indented, ...cols, n.notes || ''].map(csvCell).join(','));
+        if (n.children?.length) walk(n.children, [...ancestorNames, n.name]);
       }
-    }
+    };
+    walk(ws.tree, []);
 
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     triggerDownload(blob, `${ws.name.replace(/[^a-z0-9_-]+/gi, '_')}_indented.csv`);
@@ -973,7 +1265,7 @@
   function exportJsonBackup() {
     const payload = {
       app: 'MerchMap PWA',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       activeWorkspaceId: state.activeWorkspaceId,
       workspaces: state.workspaces
@@ -994,12 +1286,12 @@
           showToast('Invalid backup JSON format.');
           return;
         }
-        for (const ws of list) {
-          if (ws.id && ws.name && Array.isArray(ws.tree)) {
-            await Storage.saveWorkspace(ws);
+        for (const rawWs of list) {
+          if (rawWs.id && rawWs.name && Array.isArray(rawWs.tree)) {
+            await Storage.saveWorkspace(migrateWorkspace(rawWs));
           }
         }
-        state.workspaces = await Storage.getAllWorkspaces();
+        state.workspaces = (await Storage.getAllWorkspaces()).map(migrateWorkspace);
         state.activeWorkspaceId = parsed.activeWorkspaceId || state.workspaces[0].id;
         Storage.setActiveId(state.activeWorkspaceId);
         renderAll();
@@ -1014,9 +1306,7 @@
   async function exportMindMapImage(type) {
     const ws = activeWorkspace();
     if (!ws || !ws.tree.length) return showToast('Nothing to export.');
-    if (typeof html2canvas === 'undefined') {
-      return showToast('html2canvas is unavailable offline.');
-    }
+    if (typeof html2canvas === 'undefined') return showToast('html2canvas is unavailable offline.');
 
     const stage = $('mindmapStage');
     const prevTransform = stage.style.transform;
@@ -1024,11 +1314,7 @@
 
     try {
       const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg-app').trim() || '#f8fafc';
-      const canvas = await html2canvas(stage, {
-        backgroundColor: bg,
-        scale: 2,
-        useCORS: true
-      });
+      const canvas = await html2canvas(stage, { backgroundColor: bg, scale: 2, useCORS: true });
 
       const fileBase = ws.name.replace(/[^a-z0-9_-]+/gi, '_');
       if (type === 'png') {
@@ -1038,18 +1324,11 @@
         link.click();
         showToast('Exported Mind Map PNG');
       } else if (type === 'pdf') {
-        if (typeof window.jspdf === 'undefined') {
-          showToast('jsPDF is unavailable offline.');
-          return;
-        }
+        if (typeof window.jspdf === 'undefined') return showToast('jsPDF is unavailable offline.');
         const { jsPDF } = window.jspdf;
         const imgData = canvas.toDataURL('image/png');
         const orientation = canvas.width >= canvas.height ? 'l' : 'p';
-        const pdf = new jsPDF({
-          orientation,
-          unit: 'px',
-          format: [canvas.width / 2, canvas.height / 2]
-        });
+        const pdf = new jsPDF({ orientation, unit: 'px', format: [canvas.width / 2, canvas.height / 2] });
         pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 2, canvas.height / 2);
         pdf.save(`${fileBase}_mindmap.pdf`);
         showToast('Exported Mind Map PDF');
@@ -1086,9 +1365,7 @@
     document.documentElement.setAttribute('data-theme', theme);
     $('iconSun').classList.toggle('hidden', theme === 'light');
     $('iconMoon').classList.toggle('hidden', theme === 'dark');
-    try {
-      localStorage.setItem(LS_THEME_KEY, theme);
-    } catch (_e) { /* ignore */ }
+    try { localStorage.setItem(LS_THEME_KEY, theme); } catch (_e) { /* ignore */ }
   }
 
   function updateNetworkPill() {
@@ -1127,7 +1404,6 @@
      Event Binding
      ========================================================= */
   function bindEvents() {
-    // Theme & Network
     $('btnThemeToggle').addEventListener('click', () => {
       const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       applyTheme(next);
@@ -1135,11 +1411,9 @@
     window.addEventListener('online', updateNetworkPill);
     window.addEventListener('offline', updateNetworkPill);
 
-    // View Switcher
     $('btnViewMindMap').addEventListener('click', () => switchView('mindmap'));
     $('btnViewAccordion').addEventListener('click', () => switchView('accordion'));
 
-    // Search
     $('globalSearchInput').addEventListener('input', (e) => {
       state.searchQuery = e.target.value;
       renderAll();
@@ -1193,7 +1467,13 @@
       if (!name) return;
 
       if (state.workspaceModalMode === 'create') {
-        const ws = { id: uid(), name, tree: [], updatedAt: new Date().toISOString() };
+        const ws = {
+          id: uid('ws_'),
+          name,
+          hierarchy: cloneHierarchy(DEFAULT_HIERARCHY),
+          tree: [],
+          updatedAt: new Date().toISOString()
+        };
         state.workspaces.push(ws);
         state.activeWorkspaceId = ws.id;
         Storage.setActiveId(ws.id);
@@ -1224,16 +1504,50 @@
       });
     });
 
+    // Hierarchy Builder
+    $('btnHierarchySettings').addEventListener('click', openHierarchyModal);
+    $('hierarchyLevelList').addEventListener('click', handleHierarchyListClick);
+    $('hierarchyLevelList').addEventListener('input', (e) => {
+      if (e.target.classList.contains('hierarchy-name-input')) {
+        const i = parseInt(e.target.dataset.index, 10);
+        if (state.draftHierarchy[i]) state.draftHierarchy[i].name = e.target.value;
+      }
+    });
+    $('btnAddLevel').addEventListener('click', () => {
+      if (state.draftHierarchy.length >= MAX_LEVELS) return;
+      const nextNum = state.draftHierarchy.length + 1;
+      state.draftHierarchy.push({ id: uid('lvl_'), name: `Level ${nextNum}`, order: nextNum });
+      renderHierarchyBuilderList();
+    });
+    $('btnResetHierarchy').addEventListener('click', () => {
+      const ws = activeWorkspace();
+      const hasData = ws && ws.tree.length > 0;
+      const doReset = () => {
+        state.draftHierarchy = cloneHierarchy(DEFAULT_HIERARCHY);
+        renderHierarchyBuilderList();
+      };
+      if (hasData && state.draftHierarchy.length !== DEFAULT_HIERARCHY.length) {
+        openConfirmModal(
+          'Reset to Default Hierarchy',
+          'Resetting to the default 4 levels may re-link or trim deeper records when saved. Continue?',
+          doReset
+        );
+      } else {
+        doReset();
+      }
+    });
+    $('btnSaveHierarchy').addEventListener('click', saveHierarchyBuilder);
+
     // Sample Data & Add Root
     const loadSample = async () => {
       const ws = activeWorkspace();
       if (!ws) return;
-      ws.tree = createSampleTree();
+      ws.tree = createSampleTree(getHierarchy(ws));
       state.collapsedIds.clear();
       await persistActiveWorkspace();
       renderAll();
       if (state.view === 'mindmap') setTimeout(fitMindMapToScreen, 40);
-      showToast('Loaded sample Sales & Merchandising hierarchy');
+      showToast(`Loaded sample data for "${ws.name}"`);
     };
     $('btnLoadSample').addEventListener('click', loadSample);
     $('btnEmptySample').addEventListener('click', loadSample);
@@ -1327,7 +1641,6 @@
     $('btnAccExpandAll').addEventListener('click', expandAll);
     $('btnAccCollapseAll').addEventListener('click', collapseAll);
 
-    // Pan & Wheel Zoom on Mind Map Viewport
     const vp = $('mindmapViewport');
     vp.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -1362,7 +1675,6 @@
       vp.classList.remove('grabbing');
     });
 
-    // Touch Pan & Pinch Zoom
     vp.addEventListener('touchstart', (e) => {
       if (e.target.closest('button')) return;
       if (e.touches.length === 1) {
@@ -1399,11 +1711,12 @@
       state.pinchDist = null;
     });
 
-    // Delegated Node Clicks (Mind Map & Accordion)
+    // Delegated Node Clicks
     const handleNodeAction = (e) => {
       const btn = e.target.closest('[data-action]');
       const ws = activeWorkspace();
       if (!ws) return;
+      const maxDepth = getHierarchy(ws).length;
 
       if (btn) {
         e.stopPropagation();
@@ -1416,7 +1729,7 @@
           if (state.collapsedIds.has(id)) state.collapsedIds.delete(id);
           else state.collapsedIds.add(id);
           renderAll();
-        } else if (action === 'add-child') {
+        } else if (action === 'add-child' && found.node.level < maxDepth) {
           openNodeModal('add', found.node.level + 1, id);
         } else if (action === 'edit') {
           openNodeModal('edit', found.node.level, found.parent?.id || null, id);
@@ -1431,8 +1744,8 @@
       const found = findNodeAndParent(ws.tree, card.dataset.id);
       if (!found) return;
 
-      if (found.node.level === 4) {
-        openBuyerReverseLookup(found.node.name);
+      if (found.node.level === maxDepth) {
+        openLeafReverseLookup(found.node.name);
       } else if (card.classList.contains('acc-row') && found.node.children?.length) {
         if (state.collapsedIds.has(found.node.id)) state.collapsedIds.delete(found.node.id);
         else state.collapsedIds.add(found.node.id);
@@ -1489,16 +1802,23 @@
     registerPWA();
     await Storage.init();
 
-    let list = await Storage.getAllWorkspaces();
+    let list = (await Storage.getAllWorkspaces()).map(migrateWorkspace);
     if (!list.length) {
-      const defaultWs = {
-        id: uid(),
+      const defaultH = cloneHierarchy(DEFAULT_HIERARCHY);
+      const defaultWs = migrateWorkspace({
+        id: uid('ws_'),
         name: 'Default Board',
-        tree: [],
+        hierarchy: defaultH,
+        tree: createSampleTree(defaultH),
         updatedAt: new Date().toISOString()
-      };
+      });
       await Storage.saveWorkspace(defaultWs);
       list = [defaultWs];
+    } else {
+      // Persist any migrated legacy workspaces safely
+      for (const ws of list) {
+        await Storage.saveWorkspace(ws);
+      }
     }
 
     state.workspaces = list;
@@ -1507,7 +1827,6 @@
       ? savedActive
       : list[0].id;
 
-    // Default to Accordion on narrow mobile screens, Mind Map on desktop
     if (window.innerWidth < 720) {
       state.view = 'accordion';
       $('btnViewMindMap').classList.remove('active');
@@ -1518,5 +1837,11 @@
     renderAll();
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', init);
+    } else {
+      init();
+    }
+  }
 })();
