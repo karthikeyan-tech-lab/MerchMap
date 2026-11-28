@@ -63,6 +63,10 @@
         <button id="btnDeleteWorkspace" class="btn btn-icon btn-danger-ghost" title="Delete Workspace" aria-label="Delete workspace">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
+        <button id="btnHierarchySettings" class="btn btn-sm btn-outline" title="Configure Workspace Hierarchy Levels" aria-label="Hierarchy Settings">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Hierarchy</span>
+        </button>
       </div>
     </div>
 
@@ -139,14 +143,9 @@
 
   <!-- Stats & Legend Strip -->
   <div class="stats-bar">
-    <div class="legend-pills">
-      <span class="level-pill lvl-1"><span class="dot"></span>L1 Sales Person: <strong id="statL1">0</strong></span>
-      <span class="level-pill lvl-2"><span class="dot"></span>L2 Merchant Head: <strong id="statL2">0</strong></span>
-      <span class="level-pill lvl-3"><span class="dot"></span>L3 Merchant: <strong id="statL3">0</strong></span>
-      <span class="level-pill lvl-4"><span class="dot"></span>L4 Buyer: <strong id="statL4">0</strong></span>
-    </div>
-    <div class="stats-hint">
-      <span>Click any <strong>Buyer</strong> for reverse lookup</span>
+    <div class="legend-pills" id="legendPills"></div>
+    <div class="stats-hint" id="statsHint">
+      <span>Click any leaf node for reverse lookup</span>
     </div>
   </div>
 
@@ -220,7 +219,7 @@
     <div class="drawer-panel">
       <div class="drawer-header">
         <div>
-          <span class="level-badge lvl-4">L4 Buyer Reverse Lookup</span>
+          <span class="level-badge" id="drawerLevelBadge">Reverse Lookup</span>
           <h2 id="drawerBuyerTitle">Buyer Name</h2>
         </div>
         <button id="btnCloseDrawer" class="btn btn-icon" aria-label="Close drawer">&times;</button>
@@ -252,24 +251,7 @@
           </div>
         </div>
 
-        <div class="mapper-grid">
-          <div class="form-group">
-            <label for="mapCol1"><span class="dot lvl-1-dot"></span> Level 1: Sales Person</label>
-            <select id="mapCol1" class="select-input"></select>
-          </div>
-          <div class="form-group">
-            <label for="mapCol2"><span class="dot lvl-2-dot"></span> Level 2: Merchant Head</label>
-            <select id="mapCol2" class="select-input"></select>
-          </div>
-          <div class="form-group">
-            <label for="mapCol3"><span class="dot lvl-3-dot"></span> Level 3: Merchant</label>
-            <select id="mapCol3" class="select-input"></select>
-          </div>
-          <div class="form-group">
-            <label for="mapCol4"><span class="dot lvl-4-dot"></span> Level 4: Buyer</label>
-            <select id="mapCol4" class="select-input"></select>
-          </div>
-        </div>
+        <div class="mapper-grid" id="mapperGrid"></div>
 
         <div class="preview-section">
           <h3>Data Preview (first 5 rows)</h3>
@@ -346,6 +328,34 @@
       <div class="modal-footer">
         <button class="btn btn-outline modal-close" data-close="confirmModal">Cancel</button>
         <button id="btnConfirmAction" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Custom Hierarchy Builder Modal -->
+  <div id="hierarchyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="hierarchyModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="hierarchyModalTitle">Workspace Hierarchy Builder</h2>
+          <p class="modal-subtitle" id="hierarchyWorkspaceLabel"></p>
+        </div>
+        <button class="btn btn-icon modal-close" data-close="hierarchyModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="hierarchy-toolbar">
+          <span class="hierarchy-help">Drag rows (or use ↑/↓) to reorder, rename inline, or add up to 10 levels.</span>
+          <button type="button" id="btnAddLevel" class="btn btn-sm btn-primary">+ Add Level</button>
+        </div>
+        <div id="hierarchyLevelList" class="hierarchy-level-list"></div>
+      </div>
+      <div class="modal-footer modal-footer-between">
+        <button type="button" id="btnResetHierarchy" class="btn btn-outline">Reset to Default (4 Levels)</button>
+        <div class="modal-footer-actions">
+          <button type="button" class="btn btn-outline modal-close" data-close="hierarchyModal">Cancel</button>
+          <button type="button" id="btnSaveHierarchy" class="btn btn-primary">Save Hierarchy</button>
+        </div>
       </div>
     </div>
   </div>
