@@ -53,6 +53,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
+  if (url.pathname.startsWith('/_vercel/insights/')) return;
+
   // Navigation requests: network-first with offline index.html fallback
   if (request.mode === 'navigate') {
     event.respondWith(
