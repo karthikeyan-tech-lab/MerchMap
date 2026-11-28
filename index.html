@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="description" content="Offline-first 4-level Sales & Merchandising Hierarchy Mind Map PWA (Sales Person → Merchant Head → Merchant → Buyer)." />
+  <title>MerchMap — Sales &amp; Merchandising Hierarchy</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f766e'/%3E%3Ccircle cx='16' cy='32' r='6' fill='%23ffffff'/%3E%3Ccircle cx='34' cy='20' r='5' fill='%2399f6e4'/%3E%3Ccircle cx='34' cy='44' r='5' fill='%2399f6e4'/%3E%3Ccircle cx='50' cy='14' r='4' fill='%23fde68a'/%3E%3Ccircle cx='50' cy='26' r='4' fill='%23fde68a'/%3E%3Ccircle cx='50' cy='38' r='4' fill='%23fde68a'/%3E%3Ccircle cx='50' cy='50' r='4' fill='%23fde68a'/%3E%3Cpath d='M22 32 L29 20 M22 32 L29 44 M39 20 L46 14 M39 20 L46 26 M39 44 L46 38 M39 44 L46 50' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+  <!-- CDN Libraries (cached offline by service-worker.js) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- Global Drag & Drop Overlay -->
+  <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-card">
+      <div class="drop-icon" aria-hidden="true">
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      </div>
+      <h2>Drop Excel or CSV File</h2>
+      <p>Supports <code>.xlsx</code>, <code>.xls</code>, and <code>.csv</code> — parsed 100% locally in your browser.</p>
+    </div>
+  </div>
+
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+            <rect width="64" height="64" rx="14" fill="currentColor" class="logo-bg"/>
+            <circle cx="16" cy="32" r="6" fill="#fff"/>
+            <circle cx="34" cy="20" r="5" fill="#99f6e4"/>
+            <circle cx="34" cy="44" r="5" fill="#99f6e4"/>
+            <circle cx="50" cy="14" r="4" fill="#fde68a"/>
+            <circle cx="50" cy="26" r="4" fill="#fde68a"/>
+            <circle cx="50" cy="38" r="4" fill="#fde68a"/>
+            <circle cx="50" cy="50" r="4" fill="#fde68a"/>
+            <path d="M22 32 L29 20 M22 32 L29 44 M39 20 L46 14 M39 20 L46 26 M39 44 L46 38 M39 44 L46 50" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>MerchMap</h1>
+          <span class="status-pill" id="networkStatusPill" title="Offline-first local storage active">Online • Local DB</span>
+        </div>
+      </div>
+
+      <!-- Workspace Switcher -->
+      <div class="workspace-controls" aria-label="Workspace switcher">
+        <label for="workspaceSelect" class="sr-only">Active Workspace</label>
+        <select id="workspaceSelect" class="select-input workspace-select" title="Switch Workspace"></select>
+        <button id="btnNewWorkspace" class="btn btn-icon" title="New Workspace" aria-label="Create new workspace">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button id="btnRenameWorkspace" class="btn btn-icon" title="Rename Workspace" aria-label="Rename workspace">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+        </button>
+        <button id="btnDeleteWorkspace" class="btn btn-icon btn-danger-ghost" title="Delete Workspace" aria-label="Delete workspace">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="header-center">
+      <div class="search-box">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="globalSearchInput" type="search" placeholder="Search Sales Person, Head, Merchant, or Buyer… ( / )" autocomplete="off" aria-label="Global hierarchy search" />
+        <span id="searchMatchBadge" class="search-match-badge hidden">0 matches</span>
+        <button id="btnClearSearch" class="btn-clear-search hidden" title="Clear search" aria-label="Clear search">&times;</button>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <button id="btnInstallApp" class="btn btn-accent hidden" title="Install as Desktop/Mobile App">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Install App</span>
+      </button>
+      <button id="btnThemeToggle" class="btn btn-icon" title="Toggle Dark / Light Mode" aria-label="Toggle theme">
+        <svg id="iconSun" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        <svg id="iconMoon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Action Toolbar -->
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <div class="segmented-control" role="tablist" aria-label="View mode">
+        <button id="btnViewMindMap" class="seg-btn active" role="tab" aria-selected="true" data-view="mindmap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="3"/><circle cx="19" cy="6" r="3"/><circle cx="19" cy="18" r="3"/><line x1="8" y1="11" x2="16" y2="7"/><line x1="8" y1="13" x2="16" y2="17"/></svg>
+          <span>Mind Map</span>
+        </button>
+        <button id="btnViewAccordion" class="seg-btn" role="tab" aria-selected="false" data-view="accordion">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+          <span>Accordion Tree</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="toolbar-group toolbar-actions">
+      <button id="btnAddRoot" class="btn btn-primary">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>Add Sales Person</span>
+      </button>
+
+      <button id="btnImportFile" class="btn btn-secondary">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span>Import Excel / CSV</span>
+      </button>
+      <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+
+      <button id="btnLoadSample" class="btn btn-outline">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <span>Load Sample Data</span>
+      </button>
+
+      <div class="dropdown-wrapper">
+        <button id="btnDataMenu" class="btn btn-outline" aria-haspopup="true" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Export / Backup</span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div id="dataMenu" class="dropdown-menu hidden" role="menu">
+          <button id="btnExportXlsx" class="dropdown-item" role="menuitem">Export Excel (.xlsx)</button>
+          <button id="btnExportCsv" class="dropdown-item" role="menuitem">Export Indented CSV (.csv)</button>
+          <div class="dropdown-divider"></div>
+          <button id="btnExportJson" class="dropdown-item" role="menuitem">Backup Workspaces (.json)</button>
+          <button id="btnRestoreJson" class="dropdown-item" role="menuitem">Restore Backup (.json)</button>
+          <input id="jsonRestoreInput" type="file" accept=".json,application/json" class="hidden" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stats & Legend Strip -->
+  <div class="stats-bar">
+    <div class="legend-pills">
+      <span class="level-pill lvl-1"><span class="dot"></span>L1 Sales Person: <strong id="statL1">0</strong></span>
+      <span class="level-pill lvl-2"><span class="dot"></span>L2 Merchant Head: <strong id="statL2">0</strong></span>
+      <span class="level-pill lvl-3"><span class="dot"></span>L3 Merchant: <strong id="statL3">0</strong></span>
+      <span class="level-pill lvl-4"><span class="dot"></span>L4 Buyer: <strong id="statL4">0</strong></span>
+    </div>
+    <div class="stats-hint">
+      <span>Click any <strong>Buyer</strong> for reverse lookup</span>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <main class="main-content">
+    <!-- Empty State -->
+    <section id="emptyState" class="empty-state hidden">
+      <div class="empty-card">
+        <div class="empty-graphic" aria-hidden="true">
+          <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+            <rect width="64" height="64" rx="16" fill="var(--bg-subtle)"/>
+            <circle cx="16" cy="32" r="6" fill="var(--lvl1)"/>
+            <circle cx="34" cy="20" r="5" fill="var(--lvl2)"/>
+            <circle cx="34" cy="44" r="5" fill="var(--lvl2)"/>
+            <circle cx="50" cy="14" r="4" fill="var(--lvl4)"/>
+            <circle cx="50" cy="26" r="4" fill="var(--lvl4)"/>
+            <circle cx="50" cy="38" r="4" fill="var(--lvl4)"/>
+            <circle cx="50" cy="50" r="4" fill="var(--lvl4)"/>
+            <path d="M22 32 L29 20 M22 32 L29 44 M39 20 L46 14 M39 20 L46 26 M39 44 L46 38 M39 44 L46 50" stroke="var(--border-strong)" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>Your Hierarchy Board is Empty</h2>
+        <p>Drag &amp; drop an Excel (<code>.xlsx</code>, <code>.xls</code>) or <code>.csv</code> file here, load our sample apparel merchandising team, or start building nodes manually.</p>
+        <div class="empty-actions">
+          <button id="btnEmptySample" class="btn btn-primary">Load Sample Data</button>
+          <button id="btnEmptyImport" class="btn btn-secondary">Import Excel / CSV</button>
+          <button id="btnEmptyAdd" class="btn btn-outline">+ Add Sales Person</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 1: Interactive Mind Map -->
+    <section id="mindmapView" class="view-panel active">
+      <div class="canvas-controls">
+        <button id="btnZoomIn" class="btn btn-icon" title="Zoom In" aria-label="Zoom in">+</button>
+        <span id="zoomLabel" class="zoom-label">100%</span>
+        <button id="btnZoomOut" class="btn btn-icon" title="Zoom Out" aria-label="Zoom out">&minus;</button>
+        <button id="btnFitScreen" class="btn btn-sm" title="Fit Mind Map to Screen">Fit</button>
+        <div class="ctrl-divider"></div>
+        <button id="btnMapExpandAll" class="btn btn-sm" title="Expand all branches">Expand All</button>
+        <button id="btnMapCollapseAll" class="btn btn-sm" title="Collapse to Sales Persons">Collapse</button>
+        <div class="ctrl-divider"></div>
+        <button id="btnExportPng" class="btn btn-sm" title="Export Mind Map as PNG">PNG</button>
+        <button id="btnExportPdf" class="btn btn-sm" title="Export Mind Map as PDF">PDF</button>
+      </div>
+
+      <div id="mindmapViewport" class="mindmap-viewport" tabindex="0" aria-label="Interactive Mind Map Canvas">
+        <div id="mindmapStage" class="mindmap-stage">
+          <svg id="mindmapEdges" class="mindmap-edges"></svg>
+          <div id="mindmapNodes" class="mindmap-nodes"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- View 2: Mobile-First Collapsible Accordion Tree -->
+    <section id="accordionView" class="view-panel">
+      <div class="accordion-toolbar">
+        <div class="accordion-controls">
+          <button id="btnAccExpandAll" class="btn btn-sm btn-outline">Expand All</button>
+          <button id="btnAccCollapseAll" class="btn btn-sm btn-outline">Collapse All</button>
+        </div>
+        <span class="accordion-tip">Tap any branch to expand/collapse • Tap a Buyer for reverse lookup</span>
+      </div>
+      <div id="accordionContainer" class="accordion-container"></div>
+    </section>
+  </main>
+
+  <!-- Buyer Reverse Lookup Slide-Over Drawer -->
+  <aside id="buyerDrawer" class="drawer hidden" aria-hidden="true" aria-labelledby="drawerBuyerTitle">
+    <div class="drawer-backdrop" id="drawerBackdrop"></div>
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <span class="level-badge lvl-4">L4 Buyer Reverse Lookup</span>
+          <h2 id="drawerBuyerTitle">Buyer Name</h2>
+        </div>
+        <button id="btnCloseDrawer" class="btn btn-icon" aria-label="Close drawer">&times;</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </div>
+  </aside>
+
+  <!-- Excel/CSV Column Mapper Modal -->
+  <div id="importModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h2 id="importModalTitle">Map Columns to 4-Level Hierarchy</h2>
+        <button class="btn btn-icon modal-close" data-close="importModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="import-meta-row">
+          <div class="form-group">
+            <label for="importSheetSelect">Sheet</label>
+            <select id="importSheetSelect" class="select-input"></select>
+          </div>
+          <div class="form-group">
+            <label for="importModeSelect">Import Mode</label>
+            <select id="importModeSelect" class="select-input">
+              <option value="replace">Replace current workspace</option>
+              <option value="merge">Merge into current workspace</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="mapper-grid">
+          <div class="form-group">
+            <label for="mapCol1"><span class="dot lvl-1-dot"></span> Level 1: Sales Person</label>
+            <select id="mapCol1" class="select-input"></select>
+          </div>
+          <div class="form-group">
+            <label for="mapCol2"><span class="dot lvl-2-dot"></span> Level 2: Merchant Head</label>
+            <select id="mapCol2" class="select-input"></select>
+          </div>
+          <div class="form-group">
+            <label for="mapCol3"><span class="dot lvl-3-dot"></span> Level 3: Merchant</label>
+            <select id="mapCol3" class="select-input"></select>
+          </div>
+          <div class="form-group">
+            <label for="mapCol4"><span class="dot lvl-4-dot"></span> Level 4: Buyer</label>
+            <select id="mapCol4" class="select-input"></select>
+          </div>
+        </div>
+
+        <div class="preview-section">
+          <h3>Data Preview (first 5 rows)</h3>
+          <div class="table-scroll">
+            <table id="importPreviewTable" class="preview-table"></table>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline modal-close" data-close="importModal">Cancel</button>
+        <button id="btnConfirmImport" class="btn btn-primary">Build Hierarchy</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Node Add/Edit Modal -->
+  <div id="nodeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nodeModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="nodeModalTitle">Add Node</h2>
+        <button class="btn btn-icon modal-close" data-close="nodeModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="nodeForm" class="modal-body">
+        <div id="nodeParentBreadcrumb" class="breadcrumb-box hidden"></div>
+        <div class="form-group">
+          <label for="nodeNameInput">Name <span class="req">*</span></label>
+          <input id="nodeNameInput" type="text" class="text-input" required maxlength="120" placeholder="Enter name…" />
+        </div>
+        <div class="form-group">
+          <label for="nodeNotesInput">Role / Region / Notes (optional)</label>
+          <input id="nodeNotesInput" type="text" class="text-input" maxlength="160" placeholder="e.g., Europe Knitwear, Key Account…" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="nodeModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Workspace Create/Rename Modal -->
+  <div id="workspaceModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="workspaceModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="workspaceModalTitle">New Workspace</h2>
+        <button class="btn btn-icon modal-close" data-close="workspaceModal" aria-label="Close">&times;</button>
+      </div>
+      <form id="workspaceForm" class="modal-body">
+        <div class="form-group">
+          <label for="workspaceNameInput">Workspace Name <span class="req">*</span></label>
+          <input id="workspaceNameInput" type="text" class="text-input" required maxlength="80" placeholder="e.g., Q4 Buyers, Team A…" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline modal-close" data-close="workspaceModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Workspace</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirmModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="confirmModalTitle">Confirm Action</h2>
+        <button class="btn btn-icon modal-close" data-close="confirmModal" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage"></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline modal-close" data-close="confirmModal">Cancel</button>
+        <button id="btnConfirmAction" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+</body>
+</html>

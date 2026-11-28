@@ -1,0 +1,26 @@
+{
+  "name": "Sales & Merchandising Hierarchy Mind Map",
+  "short_name": "MerchMap PWA",
+  "description": "Offline-first 4-level Sales & Merchandising Hierarchy Mind Map (Sales Person → Merchant Head → Merchant → Buyer).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0f766e",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='36' fill='%230f766e'/%3E%3Ccircle cx='44' cy='96' r='16' fill='%23ffffff'/%3E%3Ccircle cx='104' cy='56' r='14' fill='%2399f6e4'/%3E%3Ccircle cx='104' cy='136' r='14' fill='%2399f6e4'/%3E%3Ccircle cx='154' cy='40' r='11' fill='%23fde68a'/%3E%3Ccircle cx='154' cy='74' r='11' fill='%23fde68a'/%3E%3Ccircle cx='154' cy='118' r='11' fill='%23fde68a'/%3E%3Ccircle cx='154' cy='152' r='11' fill='%23fde68a'/%3E%3Cpath d='M60 96 L90 56 M60 96 L90 136 M118 56 L143 40 M118 56 L143 74 M118 136 L143 118 M118 136 L143 152' stroke='%23ffffff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%230f766e'/%3E%3Ccircle cx='118' cy='256' r='42' fill='%23ffffff'/%3E%3Ccircle cx='278' cy='150' r='36' fill='%2399f6e4'/%3E%3Ccircle cx='278' cy='362' r='36' fill='%2399f6e4'/%3E%3Ccircle cx='410' cy='106' r='28' fill='%23fde68a'/%3E%3Ccircle cx='410' cy='196' r='28' fill='%23fde68a'/%3E%3Ccircle cx='410' cy='316' r='28' fill='%23fde68a'/%3E%3Ccircle cx='410' cy='406' r='28' fill='%23fde68a'/%3E%3Cpath d='M160 256 L242 150 M160 256 L242 362 M314 150 L382 106 M314 150 L382 196 M314 362 L382 316 M314 362 L382 406' stroke='%23ffffff' stroke-width='14' stroke-linecap='round'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
